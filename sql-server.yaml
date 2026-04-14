@@ -1,0 +1,76 @@
+# 1. THE SECRET (Replaces your .env file)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mssql-secret
+type: Opaque
+stringData:
+  # MUST be 8+ chars, uppercase, lowercase, numbers/symbols
+  SA_PASSWORD: "Passwd@098" 
+
+---
+# 2. THE STORAGE (Replaces the Docker volume)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mssql-data-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi # Asking K8s for 2 Gigabytes of permanent storage
+
+---
+# 3. THE DEPLOYMENT (Replaces the "services" block)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: enterprise-sql-deployment
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: mssql
+  template:
+    metadata:
+      labels:
+        app: mssql
+    spec:
+      securityContext:
+        fsGroup: 10001 # Ensures the SQL Server process can read/write to the mounted volume
+      containers:
+      - name: sql-server
+        image: john111723/enterprise-sql:v1 # Pulling your custom image from Docker Hub!
+        ports:
+        - containerPort: 1433
+        env:
+        - name: ACCEPT_EULA
+          value: "Y"
+        - name: MSSQL_SA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mssql-secret # Securely pulls the password from the Secret block above
+              key: SA_PASSWORD
+        volumeMounts:
+        - name: mssql-data
+          mountPath: /var/opt/mssql
+      volumes:
+      - name: mssql-data
+        persistentVolumeClaim:
+          claimName: mssql-data-pvc
+
+---
+# 4. THE SERVICE (Allows other Pods to talk to the database)
+apiVersion: v1
+kind: Service
+metadata:
+  name: mssql-service
+spec:
+  selector:
+    app: mssql
+  ports:
+    - protocol: TCP
+      port: 1433
+      targetPort: 1433
+  type: ClusterIP
